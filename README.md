@@ -30,13 +30,15 @@ This project provides a modular Terraform configuration to provision an AWS EKS 
 ## Project Structure
 
 ```
-eks-terraform/
+eks_terraform_ha-lab/
 ├── main.tf
 ├── variables.tf
 ├── provider.tf
 ├── terraform.auto.tfvars
+├── .terraform.lock.hcl
 ├── README.md
 ├── bootstrap/
+│   ├── .terraform.lock.hcl
 │   ├── backend.tf
 │   ├── main.tf
 │   ├── outputs.tf
@@ -61,7 +63,11 @@ eks-terraform/
 │       ├── main.tf
 │       ├── outputs.tf
 │       └── variables.tf
+├── reports/
+│   └── karpenter_review_v1.0.0.md
 └── resources/
+    ├── policies/
+    │   └── aws-load-balancer-controller-iam-policy-v2.14.1.json
     ├── scripts/
     │   ├── setup-lb-controller.sh
     │   ├── install-karpenter.sh
@@ -175,7 +181,7 @@ The workflow is defined in `.github/workflows/main.yml` and delegates to:
 - `.github/workflows/deploy.yml` — provisions infrastructure, installs controllers, and runs a Karpenter smoke test
 - `.github/workflows/destroy.yml` — tears down controllers and destroys infrastructure
 
-The smoke test creates a temporary, tainted `karpenter-smoke-test` NodePool that reuses the `default` EC2NodeClass. A test workload with the matching toleration and node selector triggers isolated capacity. The test pool is tainted with `laboratory=true:NoSchedule`, so only its designated workload can use it.
+The smoke test creates a temporary, tainted `karpenter-smoke-test` NodePool that reuses the `default` EC2NodeClass. A test workload with the matching toleration and node selector triggers isolated capacity. The test pool is tainted with `karpenter.sh/smoke-test=true:NoSchedule`, so only its designated workload can use it.
 
 ### Local Deployment
 
@@ -185,7 +191,7 @@ The smoke test creates a temporary, tainted `karpenter-smoke-test` NodePool that
    ```
 
 2. **Review and update variables:**
-   Edit `terraform.auto.tfvars` to match your desired configuration. Make sure to set `eks_cluster_name` since it is injected automatically by the workflow but has no default value:
+   Edit `terraform.auto.tfvars` to match your desired configuration. `eks_cluster_name` is already set there; the workflow injects the same value in CI, so change it only if you want a different cluster name:
    ```hcl
    eks_cluster_name = "devopslab-eks"
    ```
@@ -253,8 +259,7 @@ The AWS identity used to deploy the cluster is automatically granted admin acces
 | Terraform | >= 1.16.5 |
 | AWS CLI | >= v2 |
 | kubectl | compatible with Kubernetes 1.37 |
-| helm | >= 3 |
-| eksctl | latest |
+| helm | 4 (used by CI); >= 3.8 locally |
 
 ### Provider and Module Versions
 
@@ -301,6 +306,7 @@ Never commit `.tfstate` files, `.terraform/` directories, saved plans, or genera
 ## Notes
 
 - The VPC and EKS modules use the official [terraform-aws-modules](https://github.com/terraform-aws-modules) for best practices.
+- A single NAT gateway is used to minimize costs since this is a lab; a production deployment would use one NAT gateway per AZ.
 - IAM resources are created for demonstration purposes and should be reviewed before production use.
 - Karpenter interruption handling (SQS/EventBridge) is not configured since the cluster uses on-demand instances only.
 

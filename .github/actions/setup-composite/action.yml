@@ -55,15 +55,6 @@ runs:
           sudo apt-get install -y gettext
         fi
 
-    - name: Install eksctl
-      shell: bash
-      run: |
-        ARCH=amd64
-        PLATFORM=$(uname -s)_$ARCH
-        curl -sLO "https://github.com/eksctl-io/eksctl/releases/latest/download/eksctl_$PLATFORM.tar.gz"
-        tar -xzf eksctl_$PLATFORM.tar.gz -C /tmp && rm eksctl_$PLATFORM.tar.gz
-        sudo install -m 0755 /tmp/eksctl /usr/local/bin && rm /tmp/eksctl
-    
     - name: Install helm
       shell: bash
       run: |
