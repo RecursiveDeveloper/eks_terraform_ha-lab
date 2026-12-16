@@ -219,6 +219,22 @@ On failure, the script prints diagnostics before deleting the temporary resource
 
 > **Live verification (2026-12-16):** the smoke test passed against a deployed cluster — the temporary NodePool provisioned an instance, the workload scheduled onto the resulting node, and the NodeClaim reached `Ready` before cleanup. An earlier run had hit a transient failure where the launched node never registered; it did not reproduce, and the failure diagnostics above were added to investigate any recurrence.
 
+## Connecting to the EKS Cluster
+
+1. **Update kubeconfig:**
+   ```sh
+   aws eks update-kubeconfig --region us-east-1 --name <cluster-name>
+   ```
+
+2. **Verify access:**
+   ```sh
+   kubectl get nodes
+   kubectl get pods -A
+   ```
+
+The AWS identity used to deploy the cluster is automatically granted admin access via `enable_cluster_creator_admin_permissions`. Additional DevOps users are granted cluster admin access through the IAM module's access entries.
+
+
 ### Sample App
 
 `sample-app/` is an optional, self-contained demo applied manually after a deploy — plain manifests only, no scripts or Helm:
@@ -293,21 +309,6 @@ To remove the entire lab and its CI identity:
 5. Delete the local clone or GitHub repository if desired.
 
 If the AWS account is shared with other projects, do not delete a GitHub OIDC provider that other roles still use. Remove only this lab's deploy role instead.
-
-## Connecting to the EKS Cluster
-
-1. **Update kubeconfig:**
-   ```sh
-   aws eks update-kubeconfig --region us-east-1 --name <cluster-name>
-   ```
-
-2. **Verify access:**
-   ```sh
-   kubectl get nodes
-   kubectl get pods -A
-   ```
-
-The AWS identity used to deploy the cluster is automatically granted admin access via `enable_cluster_creator_admin_permissions`. Additional DevOps users are granted cluster admin access through the IAM module's access entries.
 
 ## Modules
 
