@@ -37,7 +37,7 @@ eks_terraform_ha-lab/
 ├── terraform.auto.tfvars
 ├── .terraform.lock.hcl
 ├── README.md
-├── bootstrap/
+├── github-oidc-bootstrap/
 │   ├── .terraform.lock.hcl
 │   ├── backend.tf
 │   ├── main.tf
@@ -65,6 +65,13 @@ eks_terraform_ha-lab/
 │       └── variables.tf
 ├── reports/
 │   └── karpenter_review_v1.0.0.md
+├── sample-app/
+│   ├── configmap.yaml
+│   ├── deployment.yaml
+│   ├── hpa.yaml
+│   ├── ingress.yaml
+│   ├── pdb.yaml
+│   └── service.yaml
 └── resources/
     ├── policies/
     │   └── aws-load-balancer-controller-iam-policy-v2.14.1.json
@@ -116,21 +123,21 @@ Before deploying this Terraform configuration, ensure the following are in place
 
 ### 1. S3 Backend Bucket
 
-Create an S3 bucket named `tf-backend-lab-s3` in `us-east-1` to store the main and bootstrap Terraform state files:
+Create an S3 bucket named `tf-backend-lab-s3` in `us-east-1` to store the main and GitHub OIDC bootstrap Terraform state files:
 
 ```sh
 aws s3 mb s3://tf-backend-lab-s3 --region us-east-1
 ```
 
-> If you need to use a different bucket name, update the `bucket` field in both [`provider.tf`](provider.tf) and [`bootstrap/backend.tf`](bootstrap/backend.tf) before running `terraform init`. The bucket name must be globally unique.
+> If you need to use a different bucket name, update the `bucket` field in both [`provider.tf`](provider.tf) and [`github-oidc-bootstrap/backend.tf`](github-oidc-bootstrap/backend.tf) before running `terraform init`. The bucket name must be globally unique.
 
 ### 2. One-Time GitHub OIDC Bootstrap
 
 GitHub Actions authenticates to AWS with short-lived credentials obtained through GitHub OIDC. Long-lived AWS access keys are not stored as repository secrets.
 
-The separate [`bootstrap/`](bootstrap/) stack creates the GitHub OIDC provider and the `github-actions-deploy` IAM role. Its state is independent from the main stack, so running the destroy workflow does not remove the CI identity.
+The separate [`github-oidc-bootstrap/`](github-oidc-bootstrap/) stack creates the GitHub OIDC provider and the `github-actions-deploy` IAM role. Its state is independent from the main stack, so running the destroy workflow does not remove the CI identity.
 
-1. **Configure the repository subject.** The default `github_oidc_subject` in [`bootstrap/variables.tf`](bootstrap/variables.tf) allows only `workflow_dispatch` runs from this repository's `main` branch:
+1. **Configure the repository subject.** The default `github_oidc_subject` in [`github-oidc-bootstrap/variables.tf`](github-oidc-bootstrap/variables.tf) allows only `workflow_dispatch` runs from this repository's `main` branch:
    ```text
    repo:RecursiveDeveloper/eks_terraform_ha-lab:ref:refs/heads/main
    ```
@@ -146,9 +153,9 @@ The separate [`bootstrap/`](bootstrap/) stack creates the GitHub OIDC provider a
    ```
    AWS permits only one provider for `token.actions.githubusercontent.com` per account. If one already exists, import it after initialization in the next step instead of creating a duplicate.
 
-3. **Authenticate locally with administrative AWS credentials and apply only the bootstrap stack:**
+3. **Authenticate locally with administrative AWS credentials and apply only the GitHub OIDC bootstrap stack:**
    ```sh
-   cd bootstrap
+   cd github-oidc-bootstrap
    terraform init
 
    # Only when the provider already exists:
@@ -167,7 +174,7 @@ Configure this secret in your GitHub repository:
 
 | Secret | Description |
 |---|---|
-| `AWS_DEPLOY_ROLE_ARN` | ARN of the `github-actions-deploy` role created by the bootstrap stack |
+| `AWS_DEPLOY_ROLE_ARN` | ARN of the `github-actions-deploy` role created by the `github-oidc-bootstrap` stack |
 
 Do not configure `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` for the workflows. The deploy role has `AdministratorAccess`, so protect `main` and review workflow changes carefully: only runs dispatched from `main` may assume it.
 
@@ -212,6 +219,35 @@ On failure, the script prints diagnostics before deleting the temporary resource
 
 > **Live verification (2026-12-16):** the smoke test passed against a deployed cluster — the temporary NodePool provisioned an instance, the workload scheduled onto the resulting node, and the NodeClaim reached `Ready` before cleanup. An earlier run had hit a transient failure where the launched node never registered; it did not reproduce, and the failure diagnostics above were added to investigate any recurrence.
 
+### Sample App
+
+`sample-app/` is an optional, self-contained demo applied manually after a deploy — plain manifests only, no scripts or Helm:
+
+| Manifest | Purpose |
+|---|---|
+| `configmap.yaml` | Landing page mounted as the Apache document root |
+| `deployment.yaml` | Apache `Deployment` (5 replicas) with rolling updates, readiness/liveness probes, resource requests, and best-effort zone spread across the three AZs |
+| `hpa.yaml` | CPU autoscaling between 5 and 15 replicas (uses the `metrics-server` addon) |
+| `pdb.yaml` | `PodDisruptionBudget` limiting voluntary disruptions during Karpenter consolidation |
+| `service.yaml` | `ClusterIP` Service |
+| `ingress.yaml` | Internet-facing ALB via the AWS Load Balancer Controller |
+
+```sh
+kubectl apply -f sample-app/
+kubectl get ingress apache          # ALB address in the ADDRESS column
+kubectl delete -f sample-app/      # also removes the ALB
+```
+
+To watch the autoscaling chain (HPA scale-out → pending pods → Karpenter node → consolidation):
+
+```sh
+kubectl run load-generator --rm -it --image=busybox:1.36 -- \
+  sh -c 'while true; do wget -q -O- http://apache > /dev/null; done'
+kubectl get hpa apache -w
+```
+
+Stop the load generator with `Ctrl-C` (it is deleted automatically) and watch the pods and any Karpenter node scale back down.
+
 ### Local Deployment
 
 1. **Configure your AWS credentials:**
@@ -242,14 +278,14 @@ On failure, the script prints diagnostics before deleting the temporary resource
 
 ## Recreating and Completely Removing the Lab
 
-For ordinary lab cycles, dispatch `destroy` and later `deploy` from `main`. These operations affect only the main stack; the bootstrap role and state persist and do not need to be recreated.
+For ordinary lab cycles, dispatch `destroy` and later `deploy` from `main`. These operations affect only the main stack; the GitHub OIDC bootstrap role and state persist and do not need to be recreated.
 
 To remove the entire lab and its CI identity:
 
 1. Dispatch the `destroy` workflow from `main` and wait for it to finish.
-2. From a local administrative AWS session, destroy the bootstrap stack:
+2. From a local administrative AWS session, destroy the GitHub OIDC bootstrap stack:
    ```sh
-   cd bootstrap
+   cd github-oidc-bootstrap
    terraform destroy
    ```
 3. Delete the `AWS_DEPLOY_ROLE_ARN` repository secret.
@@ -327,10 +363,10 @@ Before deploying a fork:
 1. Create a globally unique S3 backend bucket and update both backend configurations.
 2. Set `github_oidc_subject` to the exact subject issued for the fork's repository and `main` branch, using the immutable format if applicable.
 3. Update the cluster name and AWS region if necessary.
-4. Run the one-time bootstrap locally and configure `AWS_DEPLOY_ROLE_ARN` in the fork.
+4. Run the one-time GitHub OIDC bootstrap locally and configure `AWS_DEPLOY_ROLE_ARN` in the fork.
 5. Merge the configuration to `main` and dispatch the deploy workflow there.
 
-Never commit `.tfstate` files, `.terraform/` directories, saved plans, or generated outputs. Commit the bootstrap source and its `.terraform.lock.hcl`; each operator's `bootstrap.tfstate` remains local and is ignored.
+Never commit `.tfstate` files, `.terraform/` directories, saved plans, or generated outputs. Commit the `github-oidc-bootstrap` source and its `.terraform.lock.hcl`; each operator's `bootstrap.tfstate` remains local and is ignored.
 
 ## Notes
 

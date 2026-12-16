@@ -1,0 +1,13 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apache
+  labels:
+    app: apache
+spec:
+  # Only one voluntary disruption at a time (respected by Karpenter
+  # consolidation and node upgrades).
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: apache

@@ -8,7 +8,7 @@
 
 > **Implementation update (2026-11-03):** KAR-01 through KAR-05, KAR-07 through KAR-10, KAR-12, KAR-14 through KAR-20, KAR-22, KAR-24 through KAR-28, KAR-30 findings 1/2/4, and KAR-31 through KAR-32 are implemented. KAR-06, KAR-11, KAR-13, KAR-21 and KAR-29 are accepted lab decisions. KAR-23 backend settings are implemented; bucket-level settings still need verification.
 >
-> **Implementation update (2026-11-17):** KAR-30 GitHub OIDC authentication is implemented. A separately deployed `bootstrap/` stack manages the GitHub OIDC provider and `github-actions-deploy` role, and both CI workflows now assume that role instead of using long-lived AWS access keys. The KAR-33 post-deploy smoke test is implemented and awaits live verification during the next deployment.
+> **Implementation update (2026-11-17):** KAR-30 GitHub OIDC authentication is implemented. A separately deployed `github-oidc-bootstrap/` stack manages the GitHub OIDC provider and `github-actions-deploy` role, and both CI workflows now assume that role instead of using long-lived AWS access keys. The KAR-33 post-deploy smoke test is implemented and awaits live verification during the next deployment.
 
 ---
 
@@ -496,7 +496,7 @@ All root variables now declare types and descriptions. `eks_managed_node_groups`
 
 ### Implemented (2026-11-17)
 
-- **GitHub OIDC authentication:** The `bootstrap/` root module manages the GitHub OIDC provider and `github-actions-deploy` role in separate S3 state (`bootstrap.tfstate`). The role trusts only the configured repository subject on `main` and has `AdministratorAccess`. Both workflows grant `id-token: write` and use `aws-actions/configure-aws-credentials@v4` with `role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}`. Static-key inputs and repository-secret references have been removed. The bootstrap stack is applied locally so the main destroy workflow cannot remove CI's authentication role. Deployment verification and legacy-key cleanup remain operator steps.
+- **GitHub OIDC authentication:** The `github-oidc-bootstrap/` root module manages the GitHub OIDC provider and `github-actions-deploy` role in separate S3 state (`bootstrap.tfstate`). The role trusts only the configured repository subject on `main` and has `AdministratorAccess`. Both workflows grant `id-token: write` and use `aws-actions/configure-aws-credentials@v4` with `role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}`. Static-key inputs and repository-secret references have been removed. The bootstrap stack is applied locally so the main destroy workflow cannot remove CI's authentication role. Deployment verification and legacy-key cleanup remain operator steps.
 
 ### Remaining findings
 
