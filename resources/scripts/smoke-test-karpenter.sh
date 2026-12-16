@@ -7,9 +7,114 @@ NODEPOOL="karpenter-smoke-test"
 NODECLASS="default"
 TIMEOUT="${SMOKE_TEST_TIMEOUT:-10m}"
 LOG_SINCE="15m"
+CONSOLE_TAIL_LINES=200
 NODECLAIM=""
 NAMESPACE_CREATED=false
 NODEPOOL_CREATED=false
+
+# Best-effort EC2 diagnostics for a Karpenter-launched instance,
+# given its provider ID (aws://<zone>/<instance-id>).
+collect_instance_diagnostics() {
+  local provider_id="$1"
+  local instance_id zone region console
+
+  instance_id="${provider_id##*/}"
+  zone="${provider_id#aws:///}"
+  zone="${zone%%/*}"
+  region="${zone%?}" # strip the availability-zone letter to get the region
+
+  case "${instance_id}" in
+    i-*) ;;
+    *)
+      echo "    (could not parse an instance ID from provider ID '${provider_id}')"
+      return 0
+      ;;
+  esac
+  if [ -z "${region}" ]; then
+    echo "    (could not parse a region from provider ID '${provider_id}')"
+    return 0
+  fi
+
+  if ! command -v aws >/dev/null 2>&1; then
+    echo "    (aws CLI not available; skipping EC2 diagnostics for ${instance_id})"
+    return 0
+  fi
+
+  echo "---- EC2 instance ${instance_id} (region ${region}) ----"
+  aws ec2 describe-instances \
+    --region "${region}" \
+    --instance-ids "${instance_id}" \
+    --query 'Reservations[].Instances[].{State:State.Name,InstanceType:InstanceType,AZ:Placement.AvailabilityZone,Subnet:SubnetId,SecurityGroups:SecurityGroups,PrivateIP:PrivateIpAddress,PublicIP:PublicIpAddress}' \
+    --output json || echo "    (failed to describe instance ${instance_id})"
+
+  echo "---- EC2 console output for ${instance_id} (last ${CONSOLE_TAIL_LINES} lines) ----"
+  if ! console=$(aws ec2 get-console-output \
+    --region "${region}" \
+    --instance-id "${instance_id}" \
+    --query 'Output' \
+    --output text 2>/dev/null); then
+    echo "    (failed to fetch console output for ${instance_id})"
+    return 0
+  fi
+  if [ -z "${console}" ]; then
+    echo "    (no console output available for ${instance_id})"
+    return 0
+  fi
+  # Newer instances return plain text; older responses are base64-encoded.
+  if printf '%s' "${console}" | base64 --decode >/dev/null 2>&1; then
+    console=$(printf '%s' "${console}" | base64 --decode 2>/dev/null)
+  fi
+  printf '%s\n' "${console}" | tail -n "${CONSOLE_TAIL_LINES}"
+}
+
+# Best-effort diagnostics when the smoke test fails. Runs before cleanup
+# removes the smoke-test resources, while the launched instance still exists.
+collect_failure_diagnostics() {
+  echo "==> Karpenter smoke test failed; collecting diagnostics..."
+
+  echo "---- NodeClaims ----"
+  kubectl get nodeclaims -o wide
+
+  echo "---- Smoke-test workload ----"
+  kubectl -n "${NAMESPACE}" get pods -o wide
+  kubectl -n "${NAMESPACE}" describe deployment "${DEPLOYMENT}"
+  echo "---- Smoke-test namespace events ----"
+  kubectl -n "${NAMESPACE}" get events --sort-by=.lastTimestamp
+
+  echo "---- Smoke-test NodeClaim details ----"
+  local claims claim provider_id
+  claims=$(kubectl get nodeclaims \
+    -l "karpenter.sh/nodepool=${NODEPOOL}" \
+    -o jsonpath='{.items[*].metadata.name}')
+  if [ -z "${claims}" ]; then
+    # Fallback in case NodeClaims do not carry the NodePool label:
+    # they are named "<nodepool>-<random-suffix>".
+    claims=$(kubectl get nodeclaims -o jsonpath='{.items[*].metadata.name}' |
+      tr ' ' '\n' | grep "^${NODEPOOL}-" | tr '\n' ' ')
+  fi
+
+  if [ -z "${claims}" ]; then
+    echo "    (no NodeClaims found for NodePool ${NODEPOOL})"
+  fi
+
+  for claim in ${claims}; do
+    kubectl describe nodeclaim "${claim}"
+    provider_id=$(kubectl get nodeclaim "${claim}" -o jsonpath='{.status.providerID}')
+    if [ -n "${provider_id}" ]; then
+      collect_instance_diagnostics "${provider_id}"
+    else
+      echo "    (NodeClaim ${claim} has no provider ID; the instance may not have launched)"
+    fi
+  done
+
+  echo "---- Karpenter controller logs (last ${LOG_SINCE}) ----"
+  kubectl -n kube-system logs \
+    -l app.kubernetes.io/name=karpenter \
+    --all-pods=true \
+    --prefix=true \
+    --since="${LOG_SINCE}" \
+    --tail=400
+}
 
 cleanup() {
   local exit_code=$?
@@ -17,16 +122,7 @@ cleanup() {
   set +e
 
   if [ "${exit_code}" -ne 0 ]; then
-    echo "==> Karpenter smoke test failed; collecting diagnostics..."
-    kubectl get nodeclaims -o wide
-    kubectl -n "${NAMESPACE}" get pods -o wide
-    kubectl -n "${NAMESPACE}" describe deployment "${DEPLOYMENT}"
-    kubectl -n kube-system logs \
-      -l app.kubernetes.io/name=karpenter \
-      --all-pods=true \
-      --prefix=true \
-      --since="${LOG_SINCE}" \
-      --tail=200
+    collect_failure_diagnostics
   fi
 
   if [ "${NAMESPACE_CREATED}" = true ]; then

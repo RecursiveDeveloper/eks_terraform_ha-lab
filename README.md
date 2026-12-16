@@ -81,7 +81,7 @@ eks_terraform_ha-lab/
 ## Features
 
 - **VPC Module:** Provisions a VPC with public and private subnets across multiple AZs, tagged for Karpenter subnet discovery.
-- **IAM Module:** Manages two IAM users for DevOps; their cluster access is granted through EKS access entries.
+- **IAM Module:** Manages two IAM users for DevOps with AWS admin IAM permissions; their cluster access is granted through EKS access entries.
 - **EKS Module:** Deploys an EKS cluster with managed node groups, EKS managed addons, Karpenter IAM roles, and access entries.
 - **GitHub OIDC Bootstrap:** Manages the GitHub OIDC provider and the short-lived AWS role used by CI, in separate state that survives main-stack destroy cycles.
 
@@ -171,6 +171,31 @@ Configure this secret in your GitHub repository:
 
 Do not configure `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` for the workflows. The deploy role has `AdministratorAccess`, so protect `main` and review workflow changes carefully: only runs dispatched from `main` may assume it.
 
+### 4. Console Access for DevOps Users (optional)
+
+The IAM module creates `devops_user1` and `devops_user2` and attaches `AdministratorAccess` so they can use the AWS Console/CLI for the EKS cluster. Terraform does not create console passwords or access keys (to avoid storing secrets in state). After `terraform apply`, create a console password with the AWS CLI (run as an admin identity):
+
+```sh
+# Replace the temporary password and repeat for devops_user2
+aws iam create-login-profile \
+  --user-name devops_user1 \
+  --password 'TempP@ssw0rd!ChangeMe' \
+  --password-reset-required
+
+aws iam create-login-profile \
+  --user-name devops_user2 \
+  --password 'TempP@ssw0rd!ChangeMe' \
+  --password-reset-required
+```
+
+Then sign in at:
+
+```text
+https://<ACCOUNT_ID_OR_ALIAS>.signin.aws.amazon.com/console
+```
+
+Use the temporary password and set a new one at first sign-in. For CLI access, create access keys separately (`aws iam create-access-key --user-name devops_user1`) and store them securely. Enable MFA for these users in IAM → *Security credentials*.
+
 ## Usage
 
 ### GitHub Actions Deployment
@@ -182,6 +207,8 @@ The workflow is defined in `.github/workflows/main.yml` and delegates to:
 - `.github/workflows/destroy.yml` — tears down controllers and destroys infrastructure
 
 The smoke test creates a temporary, tainted `karpenter-smoke-test` NodePool that reuses the `default` EC2NodeClass. A test workload with the matching toleration and node selector triggers isolated capacity. The test pool is tainted with `karpenter.sh/smoke-test=true:NoSchedule`, so only its designated workload can use it.
+
+On failure, the script prints diagnostics before deleting the temporary resources: NodeClaim details and events, workload events, the EC2 instance state, and its console output. This is the evidence to review when a launched instance never registers as a Kubernetes node.
 
 ### Local Deployment
 
