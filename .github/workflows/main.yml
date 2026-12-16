@@ -39,6 +39,9 @@ jobs:
     if: ${{ github.event.inputs.action == 'deploy' }}
     uses: ./.github/workflows/deploy.yml
     needs: setup-env-variables
+    permissions:
+      id-token: write
+      contents: read
     secrets: inherit
     with:
       terraform_version: ${{ needs.setup-env-variables.outputs.TERRAFORM_VERSION }}
@@ -49,6 +52,9 @@ jobs:
     if: ${{ github.event.inputs.action == 'destroy' }}
     uses: ./.github/workflows/destroy.yml
     needs: setup-env-variables
+    permissions:
+      id-token: write
+      contents: read
     secrets: inherit
     with:
       terraform_version: ${{ needs.setup-env-variables.outputs.TERRAFORM_VERSION }}
