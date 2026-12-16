@@ -210,6 +210,8 @@ The smoke test creates a temporary, tainted `karpenter-smoke-test` NodePool that
 
 On failure, the script prints diagnostics before deleting the temporary resources: NodeClaim details and events, workload events, the EC2 instance state, and its console output. This is the evidence to review when a launched instance never registers as a Kubernetes node.
 
+> **Live verification (2026-12-16):** the smoke test passed against a deployed cluster — the temporary NodePool provisioned an instance, the workload scheduled onto the resulting node, and the NodeClaim reached `Ready` before cleanup. An earlier run had hit a transient failure where the launched node never registered; it did not reproduce, and the failure diagnostics above were added to investigate any recurrence.
+
 ### Local Deployment
 
 1. **Configure your AWS credentials:**
