@@ -201,7 +201,7 @@ Then sign in at:
 https://<ACCOUNT_ID_OR_ALIAS>.signin.aws.amazon.com/console
 ```
 
-Use the temporary password and set a new one at first sign-in. For CLI access, create access keys separately (`aws iam create-access-key --user-name devops_user1`) and store them securely. Enable MFA for these users in IAM → *Security credentials*.
+Use the temporary password and set a new one at first sign-in. For CLI access, create access keys separately (`aws iam create-access-key --user-name devops_user1`) and store them securely. Enable MFA for these users in IAM → *Security credentials*. These credentials live outside Terraform state, so they must be removed manually before destroying the main stack (see *Recreating and Completely Removing the Lab*).
 
 ## Usage
 
@@ -296,6 +296,20 @@ Stop the load generator with `Ctrl-C` (it is deleted automatically) and watch th
 
 For ordinary lab cycles, dispatch `destroy` and later `deploy` from `main`. These operations affect only the main stack; the GitHub OIDC bootstrap role and state persist and do not need to be recreated.
 
+> **Before any `destroy` of the main stack:** if you created console credentials for the DevOps users out-of-band (login profiles, access keys, or MFA devices — see *Console Access for DevOps Users* under Prerequisites), remove them first. IAM refuses to delete a user that still has these attached, so `terraform destroy` fails on `devops_user1` and `devops_user2` until they are cleaned up:
+>
+> ```sh
+> aws iam delete-login-profile --user-name devops_user1
+> aws iam delete-login-profile --user-name devops_user2
+>
+> # Remove any access keys and MFA devices you created as well
+> aws iam list-access-keys --user-name devops_user1
+> aws iam delete-access-key --user-name devops_user1 --access-key-id <AKIA...>
+> aws iam list-mfa-devices --user-name devops_user1
+> ```
+>
+> Then re-run the destroy; no Terraform state repair is needed.
+
 To remove the entire lab and its CI identity:
 
 1. Dispatch the `destroy` workflow from `main` and wait for it to finish.
@@ -309,6 +323,8 @@ To remove the entire lab and its CI identity:
 5. Delete the local clone or GitHub repository if desired.
 
 If the AWS account is shared with other projects, do not delete a GitHub OIDC provider that other roles still use. Remove only this lab's deploy role instead.
+
+> The order matters: the `destroy` workflow needs the `github-actions-deploy` role to tear down the main stack. If the bootstrap stack is removed first, CI can no longer authenticate, and the main stack must be destroyed locally with administrative AWS credentials — or the bootstrap reapplied to restore CI. Reapplying the bootstrap recreates the role with the same ARN, so the existing `AWS_DEPLOY_ROLE_ARN` secret keeps working.
 
 ## Modules
 
